@@ -36,17 +36,25 @@ function formatDate(isoString) {
   return `${day}/${month}/${year}`;
 }
 
-async function fetchYouTube(query, excludedString) {
+async function fetchYouTube(query, excludedString, isTopicOnly = false) {
   const apiKey = process.env.YOUTUBE_API_KEY;
   if (!apiKey) return { error: "Falta YOUTUBE_API_KEY en Render." };
 
   try {
+    // Si se usa /topic, añadimos el término "Topic" a la consulta para afinar la búsqueda
+    const searchQuery = isTopicOnly ? `${query} "Topic"` : query;
+
     const url = new URL("https://www.googleapis.com/youtube/v3/search");
     url.searchParams.set("part", "snippet");
     url.searchParams.set("type", "video");
     url.searchParams.set("maxResults", "15");
-    url.searchParams.set("q", query);
+    url.searchParams.set("q", searchQuery);
     url.searchParams.set("key", apiKey);
+
+    // Si es búsqueda de música Topic, filtramos por la categoría de Música (10)
+    if (isTopicOnly) {
+      url.searchParams.set("videoCategoryId", "10");
+    }
 
     const res = await fetch(url.toString());
     const data = await res.json();
@@ -86,12 +94,25 @@ async function fetchYouTube(query, excludedString) {
   }
 }
 
-const command = new SlashCommandBuilder()
+// 1. Comando habitual /video-search
+const searchCommand = new SlashCommandBuilder()
   .setName('video-search')
   .setDescription('Busca hasta 5 vídeos en YouTube excluyendo palabras')
   .addStringOption(opt => 
     opt.setName('name')
       .setDescription('Término de búsqueda')
+      .setRequired(true))
+  .addStringOption(opt =>
+    opt.setName('exclude')
+      .setDescription('Palabras a excluir (separadas por espacio)'));
+
+// 2. Nuevo comando /topic (Búsqueda exclusiva de canales Topic)
+const topicCommand = new SlashCommandBuilder()
+  .setName('topic')
+  .setDescription('Busca vídeos únicamente en canales de música Topic (Tema)')
+  .addStringOption(opt => 
+    opt.setName('name')
+      .setDescription('Nombre de la canción o artista')
       .setRequired(true))
   .addStringOption(opt =>
     opt.setName('exclude')
@@ -103,28 +124,32 @@ client.once('ready', async () => {
   try {
     await rest.put(
       Routes.applicationCommands(client.user.id),
-      { body: [command.toJSON()] }
+      { body: [searchCommand.toJSON(), topicCommand.toJSON()] }
     );
-    console.log('Comando registrado correctamente');
+    console.log('Comandos /video-search y /topic registrados correctamente');
   } catch (e) {
-    console.error('Error al registrar comando:', e);
+    console.error('Error al registrar comandos:', e);
   }
 });
 
 client.on('interactionCreate', async interaction => {
   if (!interaction.isChatInputCommand()) return;
 
-  if (interaction.commandName === 'video-search') {
+  const { commandName } = interaction;
+
+  if (commandName === 'video-search' || commandName === 'topic') {
     await interaction.deferReply();
 
     try {
+      const isTopic = commandName === 'topic';
       const name = interaction.options.getString('name');
       const exclude = interaction.options.getString('exclude');
 
-      const data = await fetchYouTube(name, exclude);
+      const data = await fetchYouTube(name, exclude, isTopic);
 
+      const embedTitle = isTopic ? `🎵 Búsqueda Topic: "${name}"` : `🔍 Búsqueda: "${name}"`;
       const embed = new EmbedBuilder()
-        .setTitle(`🔍 Búsqueda: "${name}"`)
+        .setTitle(embedTitle)
         .setColor('#FF0000'); // Rojo característico de YouTube
 
       if (data.error) {
@@ -134,10 +159,13 @@ client.on('interactionCreate', async interaction => {
         data.results.forEach((item, index) => {
           const formattedDate = formatDate(item.publishedAt);
           const dateSnippet = formattedDate ? ` 🗓️ *${formattedDate}*` : '';
-          text += `**${index + 1}.** [${item.title}](${item.url})\n└ 👤 *${item.channel}*${dateSnippet}\n\n`;
+          
+          // Muestra el título en negrita y la URL limpia en su propia línea para poder hacer Clic Derecho -> Copiar Enlace
+          text += `**${index + 1}.** ${item.title}\n└ 👤 *${item.channel}*${dateSnippet}\n🔗 ${item.url}\n\n`;
         });
 
-        embed.addFields({ name: '🔴 Top 5 Resultados en YouTube', value: text });
+        const fieldTitle = isTopic ? '🎵 Top 5 Resultados Topic (Música)' : '🔴 Top 5 Resultados en YouTube';
+        embed.addFields({ name: fieldTitle, value: text });
         
         // Pone la imagen en miniatura del primer vídeo en una esquina del cuadro
         if (data.results[0].thumbnail) {
