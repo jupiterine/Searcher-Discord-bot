@@ -186,4 +186,13 @@ client.on('interactionCreate', async interaction => {
   }
 });
 
-client.login(process.env.DISCORD_TOKEN);
+client.on('debug', (info) => {
+  if (info.includes('429') || info.includes('Session') || info.includes('Identifying') || info.includes('Heartbeat')) {
+    console.log('[Discord]:', info);
+  }
+});
+
+console.log('Intentando conectar con Discord...');
+client.login(process.env.DISCORD_TOKEN)
+  .then(() => console.log('Login aceptado por Discord'))
+  .catch((err) => console.error('ERROR AL CONECTAR:', err));
